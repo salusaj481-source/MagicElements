@@ -126,7 +126,7 @@ public class Elements implements ModInitializer {
         if (value(player, "cooldown", 0) > 0) { player.sendMessage(Text.literal("§cЗаклинание перезаряжается."), true); return; }
         if (value(player, "mana", MAX_MANA) < cost) { player.sendMessage(Text.literal("§bНедостаточно маны. Подожди её восстановления."), true); return; }
 
-        ServerWorld world = player.getServerWorld();
+        ServerWorld world = player.getEntityWorld();
         Vec3d start = player.getEyePos();
         Vec3d end = start.add(player.getRotationVec(1.0F).multiply(14 + level * 3));
         var hit = world.raycast(new RaycastContext(start, end, RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.ANY, player));
@@ -185,7 +185,7 @@ public class Elements implements ModInitializer {
             if (broken > 0) put(player, "xp", value(player, "xp", 0) + broken);
             player.sendMessage(Text.literal("§d✧ §fЗаклинание разрушило блоков: §e" + broken + " §7(получено очков: +" + broken + ")"), true);
         }
-        player.getWorld().playSound(null, player.getBlockPos(), net.minecraft.sound.SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, net.minecraft.sound.SoundCategory.PLAYERS, 0.8F, 0.7F + level * 0.12F);
+        player.getEntityWorld().playSound(null, player.getBlockPos(), net.minecraft.sound.SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, net.minecraft.sound.SoundCategory.PLAYERS, 0.8F, 0.7F + level * 0.12F);
         sendStatus(player);
     }
 
@@ -205,7 +205,7 @@ public class Elements implements ModInitializer {
                 world.spawnParticles(ParticleTypes.SNOWFLAKE, pos.getX() + .5, pos.getY() + .7, pos.getZ() + .5, 3 * level, .25, .2, .25, .01);
             }
             case 3 -> world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .35, .35, .35, .08);
-            case 4 -> world.spawnParticles(ParticleTypes.BLOCK, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .3, .3, .3, 0.05, Blocks.DIRT.getDefaultState());
+            case 4 -> world.spawnParticles(new net.minecraft.particle.BlockStateParticleEffect(ParticleTypes.BLOCK, Blocks.DIRT.getDefaultState()), pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .3, .3, .3, 0.05);
             case 5 -> world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .45, .35, .45, .03);
             case 6 -> { // Lava leaves glowing magma-like embers
                 world.spawnParticles(ParticleTypes.LAVA, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 3 * level, .3, .3, .3, .02);
