@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "magicelements",
+  "version": "${version}",
+  "name": "Magic Elements",
+  "description": "Ten upgradeable destructive elements, mana, spell effects, HUD and selection screen.",
+  "authors": ["Magic Elements Team"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["magic.Elements"],
+    "client": ["magic.ElementsClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "=1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
