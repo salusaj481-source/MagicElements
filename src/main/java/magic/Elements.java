@@ -9,6 +9,7 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.command.CommandSource;
 import net.minecraft.particle.ParticleEffect;
+import net.minecraft.particle.BlockStateParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -47,6 +48,8 @@ public class Elements implements ModInitializer {
                 int cooldown = Math.max(0, value(player, "cooldown", 0) - 1);
                 put(player, "cooldown", cooldown);
                 if (server.getTicks() % 10 == 0) sendStatus(player);
+                // Persistent anime-style aura around the caster, tuned by element level.
+                if (server.getTicks() % 4 == 0) renderElementAura(player, server.getTicks());
             }
         });
     }
@@ -126,7 +129,7 @@ public class Elements implements ModInitializer {
         if (value(player, "cooldown", 0) > 0) { player.sendMessage(Text.literal("§cЗаклинание перезаряжается."), true); return; }
         if (value(player, "mana", MAX_MANA) < cost) { player.sendMessage(Text.literal("§bНедостаточно маны. Подожди её восстановления."), true); return; }
 
-        ServerWorld world = player.getEntityWorld();
+        ServerWorld world = (ServerWorld) player.getEntityWorld();
         Vec3d start = player.getEyePos();
         Vec3d end = start.add(player.getRotationVec(1.0F).multiply(14 + level * 3));
         var hit = world.raycast(new RaycastContext(start, end, RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.ANY, player));
@@ -157,36 +160,87 @@ public class Elements implements ModInitializer {
             BlockPos center = hit.getBlockPos();
             int radius = 1 + (level - 1) / 2;
             int broken = 0;
+            // Only destructive elements break blocks. Water, ice, air, light and nature
+            // perform utility effects without turning every spell into a mining tool.
+            boolean destructive = selected == 0 || selected == 3 || selected == 4 || selected == 6 || selected == 7;
             for (BlockPos pos : BlockPos.iterateOutwards(center, radius, radius, radius)) {
                 double dx = pos.getX() - center.getX();
                 double dy = pos.getY() - center.getY();
                 double dz = pos.getZ() - center.getZ();
                 if (dx * dx + dy * dy + dz * dz > (radius + 0.35) * (radius + 0.35)) continue;
                 BlockState state = world.getBlockState(pos);
-                if (state.isAir() || state.getHardness(world, pos) < 0 || state.hasBlockEntity()) continue;
-                if (state.isOf(Blocks.BEDROCK) || state.isOf(Blocks.BARRIER) || state.isOf(Blocks.END_PORTAL_FRAME)) continue;
+                if (state.isAir()) continue;
 
-                // Each element has a signature interaction, but every element can also break ordinary blocks.
-                if (selected == 1 && (state.isOf(Blocks.FIRE) || state.isOf(Blocks.SOUL_FIRE))) {
-                    world.setBlockState(pos, Blocks.AIR.getDefaultState());
+                // Utility spells modify the world but never mine ordinary blocks.
+                if (!destructive) {
+                    applyElementTerrain(world, pos, selected, level);
                     continue;
                 }
-                if (selected == 2 && state.isOf(Blocks.WATER)) {
-                    world.setBlockState(pos, Blocks.ICE.getDefaultState());
-                    continue;
+
+                if (state.getHardness(world, pos) < 0 || state.hasBlockEntity()) continue;
+                if (state.isOf(Blocks.BEDROCK) || state.isOf(Blocks.BARRIER) || state.isOf(Blocks.END_PORTAL_FRAME)) continue;
+                if (world.breakBlock(pos, true, player)) {
+                    broken++;
+                    applyElementTerrain(world, pos, selected, level);
                 }
-                if (selected == 8 && state.isOf(Blocks.FIRE)) {
-                    world.setBlockState(pos, Blocks.AIR.getDefaultState());
-                    continue;
-                }
-                if (world.breakBlock(pos, true, player)) broken++;
-                applyElementTerrain(world, pos, selected, level);
             }
             if (broken > 0) put(player, "xp", value(player, "xp", 0) + broken);
-            player.sendMessage(Text.literal("§d✧ §fЗаклинание разрушило блоков: §e" + broken + " §7(получено очков: +" + broken + ")"), true);
+            String result = destructive ? "разрушено блоков: " + broken : "магия применена без разрушения блоков";
+            player.sendMessage(Text.literal("§d✧ §fЗаклинание: §e" + result + (broken > 0 ? " §7(очков: +" + broken + ")" : "")), true);
         }
-        player.getEntityWorld().playSound(null, player.getBlockPos(), net.minecraft.sound.SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, net.minecraft.sound.SoundCategory.PLAYERS, 0.8F, 0.7F + level * 0.12F);
+        ((ServerWorld) player.getEntityWorld()).playSound(null, player.getBlockPos(), net.minecraft.sound.SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, net.minecraft.sound.SoundCategory.PLAYERS, 0.8F, 0.7F + level * 0.12F);
         sendStatus(player);
+    }
+
+
+    /** Draws a subtle aura around the player's hands, shoulders and body. */
+    private static void renderElementAura(ServerPlayerEntity player, long tick) {
+        int selected = value(player, "selected", -1);
+        if (selected < 0 || player.isSpectator()) return;
+        ServerWorld world = (ServerWorld) player.getEntityWorld();
+        int lvl = level(player, selected);
+        double x = player.getX();
+        double y = player.getY();
+        double z = player.getZ();
+        Vec3d look = player.getRotationVec(1.0F);
+        Vec3d side = new Vec3d(-look.z, 0, look.x).normalize();
+        if (side.lengthSquared() < 0.001) side = new Vec3d(1, 0, 0);
+        ParticleEffect effect = particleFor(selected);
+        int sparks = 1 + lvl / 2;
+        double phase = tick * 0.16;
+
+        // Hands: a pair of small animated particle clusters in front of the player.
+        for (int hand = -1; hand <= 1; hand += 2) {
+            Vec3d handPos = new Vec3d(x, y + 1.05, z)
+                    .add(look.multiply(0.38)).add(side.multiply(hand * 0.34));
+            world.spawnParticles(effect, handPos.x, handPos.y, handPos.z,
+                    sparks, 0.09 + lvl * 0.012, 0.11 + lvl * 0.015, 0.09 + lvl * 0.012, 0.008 + lvl * 0.003);
+        }
+
+        // Rotating shoulder/torso halo. Higher levels widen and brighten the aura.
+        int points = 2 + lvl;
+        double radius = 0.34 + lvl * 0.055;
+        for (int i = 0; i < points; i++) {
+            double angle = phase + (Math.PI * 2.0 * i / points);
+            double px = x + Math.cos(angle) * radius;
+            double pz = z + Math.sin(angle) * radius;
+            double py = y + 0.9 + Math.sin(angle * 1.7) * (0.12 + lvl * 0.025);
+            world.spawnParticles(effect, px, py, pz, 1, 0.015, 0.025, 0.015, 0.002 + lvl * 0.002);
+        }
+
+        // Element-specific accents make each aura recognizable at a glance.
+        switch (selected) {
+            case 0 -> world.spawnParticles(ParticleTypes.FLAME, x, y + 1.0, z, lvl, .28, .55, .28, .012); // Fire
+            case 1 -> world.spawnParticles(ParticleTypes.FALLING_WATER, x, y + 1.0, z, lvl, .32, .55, .32, .01); // Water
+            case 2 -> world.spawnParticles(ParticleTypes.SNOWFLAKE, x, y + 1.0, z, lvl + 1, .34, .6, .34, .005); // Ice
+            case 3 -> world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, x, y + 1.0, z, lvl + 1, .35, .55, .35, .025); // Lightning
+            case 4 -> world.spawnParticles(ParticleTypes.CRIT, x, y + .85, z, lvl, .28, .5, .28, .01); // Earth
+            case 5 -> world.spawnParticles(ParticleTypes.CLOUD, x, y + 1.0, z, lvl, .38, .48, .38, .008); // Air
+            case 6 -> world.spawnParticles(ParticleTypes.LAVA, x, y + .85, z, lvl, .3, .45, .3, .008); // Lava
+            case 7 -> world.spawnParticles(ParticleTypes.SCULK_SOUL, x, y + 1.0, z, lvl, .3, .5, .3, .008); // Dark
+            case 8 -> world.spawnParticles(ParticleTypes.END_ROD, x, y + 1.05, z, lvl, .3, .55, .3, .006); // Light
+            case 9 -> world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, x, y + 1.0, z, lvl, .32, .5, .32, .008); // Nature
+        }
     }
 
     private static void applyElementTerrain(ServerWorld world, BlockPos pos, int element, int level) {
@@ -205,7 +259,7 @@ public class Elements implements ModInitializer {
                 world.spawnParticles(ParticleTypes.SNOWFLAKE, pos.getX() + .5, pos.getY() + .7, pos.getZ() + .5, 3 * level, .25, .2, .25, .01);
             }
             case 3 -> world.spawnParticles(ParticleTypes.ELECTRIC_SPARK, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .35, .35, .35, .08);
-            case 4 -> world.spawnParticles(new net.minecraft.particle.BlockStateParticleEffect(ParticleTypes.BLOCK, Blocks.DIRT.getDefaultState()), pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .3, .3, .3, 0.05);
+            case 4 -> world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, Blocks.DIRT.getDefaultState()), pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .3, .3, .3, 0.05);
             case 5 -> world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 5 * level, .45, .35, .45, .03);
             case 6 -> { // Lava leaves glowing magma-like embers
                 world.spawnParticles(ParticleTypes.LAVA, pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5, 3 * level, .3, .3, .3, .02);
